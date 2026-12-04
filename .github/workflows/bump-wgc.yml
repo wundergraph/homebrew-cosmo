@@ -37,9 +37,14 @@ jobs:
           T="${{ github.event.client_payload.version || inputs.version }}"
           [ -z "$T" ] && T="$(npm view wgc version)"
 
-          all="$(npm view wgc versions --json | jq -r '.[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$')"
-          missing="$(printf '%s\n%s\n' "$all" "$CUR" | sort -V -u \
-                    | sed -n "/^${CUR//./\\.}\$/,/^${T//./\\.}\$/p" | grep -vx "$CUR" || true)"
+          missing="$(npm view wgc versions --json | jq -r --arg current "$CUR" --arg target "$T" '
+            def version_parts: split(".") | map(tonumber);
+            ($current | version_parts) as $lower
+            | ($target | version_parts) as $upper
+            | map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")))
+            | map(select(version_parts as $version | $lower < $version and $version <= $upper))
+            | unique_by(version_parts)[]
+          ')"
 
           if [ -z "$missing" ]; then
             echo "Formula already at wgc ${CUR}; target ${T}; nothing to do."

@@ -4,9 +4,15 @@
 class Wgc < Formula
   desc "WunderGraph Cosmo CLI"
   homepage "https://cosmo-docs.wundergraph.com/cli/intro"
-  url "https://registry.npmjs.org/wgc/-/wgc-0.124.0.tgz"
-  sha256 "9a305db33be4f099cc76e5034ac55ee252949e2e04c011bc5ae68dc8509c91a3"
+  url "https://registry.npmjs.org/wgc/-/wgc-0.136.2.tgz"
+  sha256 "07c4def44de9b8a4a584ccb05b42a29db0cc8009fa5f7530e8aae0b376e8f6e4"
   license "Apache-2.0"
+
+  bottle do
+    root_url "https://github.com/wundergraph/homebrew-cosmo/releases/download/wgc-0.136.2"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:  "80e6069d188752e1211161bfaec652b6cb9cdccf9e6cf78e92bfebf4c51735eb"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "42a3f1354fc15fd06688ab7357c513aa7ae63475aa0ce809d4b25a8ad4d160f8"
+  end
 
   depends_on "node@24"
 

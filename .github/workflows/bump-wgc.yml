@@ -58,7 +58,7 @@ jobs:
             TAG="wgc-${V}"
             meta="$(jq -c --arg v "$V" --arg url "$URL" --arg sha "$SHA" --arg tag "$TAG" \
               '.[$v]={url:$url,sha:$sha,tag:$tag}' <<<"$meta")"
-            for OS in macos-14 ubuntu-latest; do
+            for OS in macos-26 ubuntu-latest; do
               include="$(jq -c --arg v "$V" --arg os "$OS" --arg url "$URL" --arg sha "$SHA" --arg tag "$TAG" \
                 '. += [{version:$v,os:$os,url:$url,sha:$sha,tag:$tag}]' <<<"$include")"
             done

@@ -84,6 +84,8 @@ jobs:
           echo "formula=${owner}/${name}/wgc" >> "$GITHUB_OUTPUT"
 
       - name: Build bottle
+        # brew bottle writes into the cwd; the upload steps read from tap-src.
+        working-directory: tap-src
         run: |
           set -euo pipefail
           brew install --build-bottle "${{ steps.tap.outputs.formula }}"
@@ -96,6 +98,7 @@ jobs:
         with:
           name: bottle-json-${{ matrix.os }}
           path: tap-src/*.bottle.json
+          if-no-files-found: error
 
       - name: Upload bottle tarball to the release
         env:
@@ -103,13 +106,19 @@ jobs:
         run: |
           set -euo pipefail
           cd tap-src
+          shopt -s nullglob
+          bottles=(*--*.bottle.tar.gz)
+          if [ "${#bottles[@]}" -eq 0 ]; then
+            echo "::error::No *--*.bottle.tar.gz found in $PWD; did brew bottle run here?"
+            exit 1
+          fi
           tag="${{ needs.resolve.outputs.tag }}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
                  --title "$tag" --notes "Homebrew bottles for wgc ${{ needs.resolve.outputs.version }}" \
             || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null
           # The bottle DSL references a single-dash filename; brew writes double.
-          for f in *--*.bottle.tar.gz; do
+          for f in "${bottles[@]}"; do
             dl="${f/--/-}"
             mv "$f" "$dl"
             gh release upload "$tag" "$dl" --repo "$GITHUB_REPOSITORY" --clobber

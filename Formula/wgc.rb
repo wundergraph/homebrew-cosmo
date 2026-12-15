@@ -4,14 +4,14 @@
 class Wgc < Formula
   desc "WunderGraph Cosmo CLI"
   homepage "https://cosmo-docs.wundergraph.com/cli/intro"
-  url "https://registry.npmjs.org/wgc/-/wgc-0.136.5.tgz"
-  sha256 "ef26ea115c04e07c3fb25426caafebdcd02608d9a74f999ce465d8d9aab96c05"
+  url "https://registry.npmjs.org/wgc/-/wgc-0.136.6.tgz"
+  sha256 "799736247c2e7e73a3d3644540340512a4df8c674101fc70edcdcff5486b5249"
   license "Apache-2.0"
 
   bottle do
-    root_url "https://github.com/wundergraph/homebrew-cosmo/releases/download/wgc-0.136.5"
-    sha256 cellar: :any_skip_relocation, arm64_tahoe:  "93443db7c3bccfc539b451e2a67ae0a8e4a4c418f43e9333cb099cae2102bf60"
-    sha256 cellar: :any_skip_relocation, x86_64_linux: "54205d66e33c45532ea5ea7911dab50d6d8f0afcbaa711b383c7f591bb79f60f"
+    root_url "https://github.com/wundergraph/homebrew-cosmo/releases/download/wgc-0.136.6"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe:  "310d4b4acaf1144b54474e28e0322f50193d62aa88f323ae1011a9b05bfa452a"
+    sha256 cellar: :any_skip_relocation, x86_64_linux: "7ddf8740981f93b5350de4700580f6d98cd1553a62748c9c8ade0a06b9f78468"
   end
 
   depends_on "node@24"

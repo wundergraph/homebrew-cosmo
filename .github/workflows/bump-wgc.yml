@@ -15,20 +15,13 @@ concurrency:
   group: bump-wgc
   cancel-in-progress: false
 
-env:
-  HOMEBREW_NO_REQUIRE_TAP_TRUST: 1
-  HOMEBREW_NO_SANDBOX_LINUX: 1
-
 jobs:
-  resolve:
+  bump:
     runs-on: ubuntu-latest
-    outputs:
-      versions: ${{ steps.v.outputs.versions }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve the missing version range
-        id: v
+      - name: Update the formula for each missing release
         env:
           TARGET: ${{ github.event.client_payload.version || inputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -42,155 +35,24 @@ jobs:
             exit 1
           fi
 
-          # Include the current version when bootstrapping a formula without bottles.
-          bootstrap=false
-          if ! grep -q '^  bottle do$' Formula/wgc.rb; then bootstrap=true; fi
-          versions=$(npm view wgc versions --json | jq -c \
-            --arg current "$current" --arg target "$target" --argjson bootstrap "$bootstrap" '
+          versions=$(npm view wgc versions --json | jq -r --arg current "$current" --arg target "$target" '
             def parts: split(".") | map(tonumber);
             ($current | parts) as $lower
             | ($target | parts) as $upper
             | map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")))
-            | map(select((parts > $lower or ($bootstrap and . == $current)) and parts <= $upper))
-            | unique_by(parts)
+            | map(select(parts > $lower and parts <= $upper))
+            | unique_by(parts)[]
           ')
-          echo "versions=$versions" >> "$GITHUB_OUTPUT"
-          echo "Preparing wgc $current -> $target: $versions"
-
-          mkdir candidates
-          for version in $(jq -r '.[]' <<< "$versions"); do
-            gh api "repos/wundergraph/cosmo/releases/tags/wgc@$version" \
-              | ruby .github/scripts/wgc-formula.rb "$version" > "candidates/$version.rb"
-            if [ "$version" = "$current" ]; then
-              diff -u Formula/wgc.rb "candidates/$version.rb"
-            fi
-          done
-
-      - uses: actions/upload-artifact@v4
-        if: steps.v.outputs.versions != '[]'
-        with:
-          name: candidates
-          path: candidates/*.rb
-          if-no-files-found: error
-
-  bottle:
-    needs: resolve
-    if: needs.resolve.outputs.versions != '[]'
-    strategy:
-      fail-fast: true
-      matrix:
-        version: ${{ fromJSON(needs.resolve.outputs.versions) }}
-        os: [macos-26, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: Homebrew/actions/setup-homebrew@main
-
-      - uses: actions/checkout@v4
-        with:
-          path: tap-src
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: candidates
-          path: candidates
-
-      - name: Link repo as a tap and apply candidate version
-        id: tap
-        run: |
-          set -euo pipefail
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/homebrew-}"
-          dest="$(brew --repository)/Library/Taps/${owner}/homebrew-${name}"
-          rm -rf "$dest"
-          mkdir -p "$(dirname "$dest")"
-          ln -s "$GITHUB_WORKSPACE/tap-src" "$dest"
-          cp "candidates/${{ matrix.version }}.rb" "$dest/Formula/wgc.rb"
-          echo "formula=${owner}/${name}/wgc" >> "$GITHUB_OUTPUT"
-
-      - name: Build bottle
-        # brew bottle writes into the cwd; the upload steps read from tap-src.
-        working-directory: tap-src
-        run: |
-          set -euo pipefail
-          brew install --build-bottle "${{ steps.tap.outputs.formula }}"
-          brew test "${{ steps.tap.outputs.formula }}"
-          brew bottle --json --no-rebuild \
-            --root-url="https://github.com/${GITHUB_REPOSITORY}/releases/download/wgc-${{ matrix.version }}" \
-            "${{ steps.tap.outputs.formula }}"
-
-      - name: Upload bottle metadata for the publish job
-        uses: actions/upload-artifact@v4
-        with:
-          name: bottle-json-${{ matrix.version }}-${{ matrix.os }}
-          path: tap-src/*.bottle.json
-          if-no-files-found: error
-
-      - name: Upload bottle tarball to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd tap-src
-          shopt -s nullglob
-          bottles=(*--*.bottle.tar.gz)
-          if [ "${#bottles[@]}" -eq 0 ]; then
-            echo "::error::No *--*.bottle.tar.gz found in $PWD; did brew bottle run here?"
-            exit 1
+          if [[ -z $versions ]]; then
+            echo "No releases to add between $current and $target."
+            exit 0
           fi
-          tag="wgc-${{ matrix.version }}"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-                 --title "$tag" --notes "Homebrew bottles for wgc ${{ matrix.version }}" \
-            || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null
-          # The bottle DSL references a single-dash filename; brew writes double.
-          for f in "${bottles[@]}"; do
-            dl="${f/--/-}"
-            mv "$f" "$dl"
-            gh release upload "$tag" "$dl" --repo "$GITHUB_REPOSITORY" --clobber
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for version in $versions; do
+            gh api "repos/wundergraph/cosmo/releases/tags/wgc@$version" \
+              | ruby .github/scripts/wgc-formula.rb "$version"
+            git commit -m "wgc $version" -- Formula/wgc.rb
           done
-
-  publish:
-    needs: [resolve, bottle]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: Homebrew/actions/setup-homebrew@main
-
-      - uses: actions/checkout@v4
-        with:
-          path: tap-src
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: bottle-json
-          pattern: bottle-json-*
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: candidates
-          path: candidates
-
-      - name: Link repo as a tap and commit one version at a time
-        env:
-          VERSIONS: ${{ needs.resolve.outputs.versions }}
-        run: |
-          set -euo pipefail
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/homebrew-}"
-          dest="$(brew --repository)/Library/Taps/${owner}/homebrew-${name}"
-          rm -rf "$dest"
-          mkdir -p "$(dirname "$dest")"
-          ln -s "$GITHUB_WORKSPACE/tap-src" "$dest"
-          f="$dest/Formula/wgc.rb"
-
-          git -C tap-src config user.name "github-actions[bot]"
-          git -C tap-src config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          for V in $(jq -r '.[]' <<< "$VERSIONS"); do
-            cp "candidates/$V.rb" "$f"
-            brew bottle --merge --write --no-commit \
-              "$GITHUB_WORKSPACE/bottle-json/bottle-json-${V}-"*/*.bottle.json
-            git -C tap-src commit -am "wgc $V"
-            echo "Committed wgc $V"
-          done
-
-          git -C tap-src push
+          git push

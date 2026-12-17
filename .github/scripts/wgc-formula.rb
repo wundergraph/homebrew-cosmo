@@ -10,9 +10,9 @@ unless version.match?(/\A\d+\.\d+\.\d+\z/) && release.fetch("tag_name") == "wgc@
 end
 
 assets = release.fetch("assets").to_h { |asset| [asset.fetch("name"), asset] }
-formula = File.read(File.expand_path("../../Formula/wgc.rb", __dir__))
+path = File.expand_path("../../Formula/wgc.rb", __dir__)
+formula = File.read(path)
 abort "Missing formula version" unless formula.sub!(/^  version ".*"$/, %(  version "#{version}"))
-formula.sub!(/^  bottle do\n.*?^  end\n\n/m, "")
 
 # Match by filename, not by the order GitHub returns assets or the position of a checksum.
 updated = []
@@ -28,4 +28,4 @@ formula.gsub!(%r{(url ".*/(wgc-[\w-]+\.gz)"\n +sha256 ")[a-f0-9]{64}"}) do
   %(#{prefix}#{digest.delete_prefix("sha256:")}")
 end
 abort "Expected four distinct wgc binaries" unless updated.uniq.size == 4
-print formula
+File.write(path, formula)

@@ -6,9 +6,6 @@
 
 Or `brew tap wundergraph/cosmo` then `brew install wgc`.
 
-> Requires Node.js (installed automatically as a dependency).
-> Not using Homebrew? Run `npx wgc` instead.
-
 ## Migrating from wunderctl
 
 `wunderctl` is deprecated and replaced by the WunderGraph Cosmo CLI (`wgc`).

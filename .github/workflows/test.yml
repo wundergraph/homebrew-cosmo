@@ -36,5 +36,6 @@ jobs:
 
       - run: brew style "${{ steps.tap.outputs.formula }}"
       - run: brew audit --new "${{ steps.tap.outputs.formula }}"
+      - run: brew fetch --build-from-source "${{ steps.tap.outputs.formula }}"
       - run: brew install --build-from-source "${{ steps.tap.outputs.formula }}"
       - run: brew test "${{ steps.tap.outputs.formula }}"

@@ -15,175 +15,44 @@ concurrency:
   group: bump-wgc
   cancel-in-progress: false
 
-env:
-  HOMEBREW_NO_REQUIRE_TAP_TRUST: 1
-  HOMEBREW_NO_SANDBOX_LINUX: 1
-
 jobs:
-  resolve:
+  bump:
     runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.v.outputs.changed }}
-      meta: ${{ steps.v.outputs.meta }}
-      matrix: ${{ steps.v.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve the missing version range
-        id: v
-        run: |
-          set -euo pipefail
-          CUR="$(grep -oE 'wgc-[0-9]+\.[0-9]+\.[0-9]+\.tgz' Formula/wgc.rb | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-          T="${{ github.event.client_payload.version || inputs.version }}"
-          [ -z "$T" ] && T="$(npm view wgc version)"
-
-          missing="$(npm view wgc versions --json | jq -r --arg current "$CUR" --arg target "$T" '
-            def version_parts: split(".") | map(tonumber);
-            ($current | version_parts) as $lower
-            | ($target | version_parts) as $upper
-            | map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")))
-            | map(select(version_parts as $version | $lower < $version and $version <= $upper))
-            | unique_by(version_parts)[]
-          ')"
-
-          if [ -z "$missing" ]; then
-            echo "Formula already at wgc ${CUR}; target ${T}; nothing to do."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "Filling gap from ${CUR} -> ${T}:"
-          echo "$missing"
-
-          meta='{}'
-          include='[]'
-          while IFS= read -r V; do
-            [ -z "$V" ] && continue
-            URL="https://registry.npmjs.org/wgc/-/wgc-${V}.tgz"
-            SHA="$(curl -fsSL "$URL" | shasum -a 256 | cut -d' ' -f1)"
-            TAG="wgc-${V}"
-            meta="$(jq -c --arg v "$V" --arg url "$URL" --arg sha "$SHA" --arg tag "$TAG" \
-              '.[$v]={url:$url,sha:$sha,tag:$tag}' <<<"$meta")"
-            for OS in macos-26 ubuntu-latest; do
-              include="$(jq -c --arg v "$V" --arg os "$OS" --arg url "$URL" --arg sha "$SHA" --arg tag "$TAG" \
-                '. += [{version:$v,os:$os,url:$url,sha:$sha,tag:$tag}]' <<<"$include")"
-            done
-          done <<< "$missing"
-
-          {
-            echo "changed=true"
-            echo "meta=$meta"
-            echo "matrix=$(jq -cn --argjson include "$include" '{include:$include}')"
-          } >> "$GITHUB_OUTPUT"
-
-  bottle:
-    needs: resolve
-    if: needs.resolve.outputs.changed == 'true'
-    strategy:
-      fail-fast: true
-      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: Homebrew/actions/setup-homebrew@main
-
-      - uses: actions/checkout@v4
-        with:
-          path: tap-src
-
-      - name: Link repo as a tap and apply candidate version
-        id: tap
-        run: |
-          set -euo pipefail
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/homebrew-}"
-          dest="$(brew --repository)/Library/Taps/${owner}/homebrew-${name}"
-          rm -rf "$dest"
-          mkdir -p "$(dirname "$dest")"
-          ln -s "$GITHUB_WORKSPACE/tap-src" "$dest"
-          f="$dest/Formula/wgc.rb"
-          perl -0pi -e 's|url "https://registry\.npmjs\.org/wgc/-/wgc-[0-9.]+\.tgz"|url "${{ matrix.url }}"|' "$f"
-          perl -0pi -e 's|sha256 "[a-f0-9]{64}"|sha256 "${{ matrix.sha }}"|' "$f"
-          echo "formula=${owner}/${name}/wgc" >> "$GITHUB_OUTPUT"
-
-      - name: Build bottle
-        # brew bottle writes into the cwd; the upload steps read from tap-src.
-        working-directory: tap-src
-        run: |
-          set -euo pipefail
-          brew install --build-bottle "${{ steps.tap.outputs.formula }}"
-          brew bottle --json --no-rebuild \
-            --root-url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ matrix.tag }}" \
-            "${{ steps.tap.outputs.formula }}"
-
-      - name: Upload bottle metadata for the publish job
-        uses: actions/upload-artifact@v4
-        with:
-          name: bottle-json-${{ matrix.version }}-${{ matrix.os }}
-          path: tap-src/*.bottle.json
-          if-no-files-found: error
-
-      - name: Upload bottle tarball to the release
+      - name: Update the formula for each missing release
         env:
+          TARGET: ${{ github.event.client_payload.version || inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd tap-src
-          shopt -s nullglob
-          bottles=(*--*.bottle.tar.gz)
-          if [ "${#bottles[@]}" -eq 0 ]; then
-            echo "::error::No *--*.bottle.tar.gz found in $PWD; did brew bottle run here?"
+          current=$(awk -F'"' '/^  version / {print $2}' Formula/wgc.rb)
+          target=${TARGET:-$(npm view wgc version)}
+          stable='^[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ ! $current =~ $stable || ! $target =~ $stable ]]; then
+            echo "Expected stable wgc versions, got current=$current target=$target" >&2
             exit 1
           fi
-          tag="${{ matrix.tag }}"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-                 --title "$tag" --notes "Homebrew bottles for wgc ${{ matrix.version }}" \
-            || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null
-          # The bottle DSL references a single-dash filename; brew writes double.
-          for f in "${bottles[@]}"; do
-            dl="${f/--/-}"
-            mv "$f" "$dl"
-            gh release upload "$tag" "$dl" --repo "$GITHUB_REPOSITORY" --clobber
+
+          versions=$(npm view wgc versions --json | jq -r --arg current "$current" --arg target "$target" '
+            def parts: split(".") | map(tonumber);
+            ($current | parts) as $lower
+            | ($target | parts) as $upper
+            | map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")))
+            | map(select(parts > $lower and parts <= $upper))
+            | unique_by(parts)[]
+          ')
+          if [[ -z $versions ]]; then
+            echo "No releases to add between $current and $target."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for version in $versions; do
+            gh api "repos/wundergraph/cosmo/releases/tags/wgc@$version" \
+              | ruby .github/scripts/wgc-formula.rb "$version"
+            git commit -m "wgc $version" -- Formula/wgc.rb
           done
-
-  publish:
-    needs: [resolve, bottle]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: Homebrew/actions/setup-homebrew@main
-
-      - uses: actions/checkout@v4
-        with:
-          path: tap-src
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: bottle-json
-          pattern: bottle-json-*
-
-      - name: Link repo as a tap and commit one version at a time
-        run: |
-          set -euo pipefail
-          META='${{ needs.resolve.outputs.meta }}'
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/homebrew-}"
-          dest="$(brew --repository)/Library/Taps/${owner}/homebrew-${name}"
-          rm -rf "$dest"
-          mkdir -p "$(dirname "$dest")"
-          ln -s "$GITHUB_WORKSPACE/tap-src" "$dest"
-          f="$dest/Formula/wgc.rb"
-
-          git -C tap-src config user.name "github-actions[bot]"
-          git -C tap-src config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          for V in $(jq -r 'keys[]' <<<"$META" | sort -V); do
-            url="$(jq -r --arg v "$V" '.[$v].url' <<<"$META")"
-            sha="$(jq -r --arg v "$V" '.[$v].sha' <<<"$META")"
-            perl -0pi -e "s|url \"https://registry\\.npmjs\\.org/wgc/-/wgc-[0-9.]+\\.tgz\"|url \"$url\"|" "$f"
-            perl -0pi -e "s|sha256 \"[a-f0-9]{64}\"|sha256 \"$sha\"|" "$f"
-            brew bottle --merge --write --no-commit \
-              "$GITHUB_WORKSPACE/bottle-json/bottle-json-${V}-"*/*.bottle.json
-            git -C tap-src commit -am "wgc $V"
-            echo "Committed wgc $V"
-          done
-
-          git -C tap-src push
+          git push
